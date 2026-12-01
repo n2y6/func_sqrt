@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "func-sqrt"
-version = "0.2.0"
+version = "0.3.0"
 description = "関数的平方根 g(g(x)) = f(x) のテイラー展開を sympy で厳密計算するツール"
 readme = "README.md"
 license = { file = "LICENSE" }

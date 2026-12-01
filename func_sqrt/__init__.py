@@ -8,7 +8,7 @@
     'x + (1/12)x^3 - (1/160)x^5 + (53/40320)x^7 + O(x^8)'
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .core import (
     FunctionalRootError,
