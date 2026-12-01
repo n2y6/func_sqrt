@@ -1,44 +1,46 @@
 # func_sqrt
 
-関数的平方根 `g(g(x)) = f(x)` のテイラー展開を、分数と根号のまま厳密に求めます
+English | [日本語](README.ja.md)
 
-[naisu.moe/func_sqrt](https://naisu.moe/func_sqrt/)
+Exact Taylor series of the functional square root `g(g(x)) = f(x)`, with fractions and radicals kept exact
+
+[naisu.moe/func_sqrt](https://naisu.moe/func_sqrt/) (the web version can also compute in your browser with no degree limit)
 
 ```text
 $ python -m func_sqrt "sinh(x)" -n 11 -f series
 x + (1/12)x^3 - (1/160)x^5 + (53/40320)x^7 - (23/71680)x^9 + (92713/1277337600)x^11 + O(x^12)
 ```
 
-| | 式 | オプション |
+| | Equation | Option |
 | --- | --- | --- |
-| 関数的平方根 | `g∘g = f` | |
-| 関数的 m 乗根 | `g^[m] = f` | `--order m` |
-| 分数回反復 | `f^[p/q]` | `--iterate p/q` |
+| Functional square root | `g∘g = f` | |
+| Functional m-th root | `g^[m] = f` | `--order m` |
+| Fractional iterate | `f^[p/q]` | `--iterate p/q` |
 
-`f(0) = 0` かつ `f'(0) ≠ 0` の関数に対応しています
+Works for functions with `f(0) = 0` and `f'(0) ≠ 0`
 
-## インストール
+## Installation
 
-Python 3.9+ と [sympy](https://www.sympy.org/) が必要です
+Requires Python 3.9+ and [sympy](https://www.sympy.org/)
 
 ```bash
-pip install -r requirements.txt   # 依存だけ入れる
-pip install -e .                   # func-sqrt コマンドとして入れる
+pip install -r requirements.txt   # dependencies only
+pip install -e .                   # install as the func-sqrt command
 ```
 
-## コマンドライン
+## Command line
 
 ```bash
-python -m func_sqrt "sinh(x)" -n 11            # 式で
-python -m func_sqrt --derivs 0,1,0,1,0,1        # 微分係数 f^(n)(0) で
-python -m func_sqrt --coeffs 0,1,0,1/6          # テイラー係数 a_n で
-python -m func_sqrt                             # 対話モード
+python -m func_sqrt "sinh(x)" -n 11            # from an expression
+python -m func_sqrt --derivs 0,1,0,1,0,1        # from derivatives f^(n)(0)
+python -m func_sqrt --coeffs 0,1,0,1/6          # from Taylor coefficients a_n
+python -m func_sqrt                             # interactive mode
 ```
 
 ```text
 f(x) ~ x + (1/6)x^3 + (1/120)x^5 + (1/5040)x^7 + (1/362880)x^9 + (1/39916800)x^11 + O(x^12)
 
---- 結果: g(x)  (g∘g = f) ---
+--- result: g(x)  (g∘g = f) ---
  n               b_n  g^(n)(0)
 --  ----------------  --------
  1                 1         1
@@ -51,20 +53,20 @@ g(x) ~ x + (1/12)x^3 - (1/160)x^5 + (53/40320)x^7 - (23/71680)x^9 + (92713/12773
 ```
 
 ```bash
-python -m func_sqrt "exp(x)-1" -n 6 --order 3        # 3 乗根
+python -m func_sqrt "exp(x)-1" -n 6 --order 3        # cube root
 python -m func_sqrt "x + x**2" -n 6 --iterate 3/2    # f^[3/2]
-python -m func_sqrt "x + x**2" -n 6 --iterate -1     # 逆関数
-python -m func_sqrt "4*x + x**2" -n 5 --multiplier -2  # g'(0) = -2 の枝
+python -m func_sqrt "x + x**2" -n 6 --iterate -1     # inverse function
+python -m func_sqrt "4*x + x**2" -n 5 --multiplier -2  # branch with g'(0) = -2
 ```
 
-| オプション | |
+| Option | |
 | --- | --- |
-| `-f series` / `latex` / `table` / `json` | 出力形式 |
-| `--digits K` | 数値近似を併記 |
-| `--check` | 合成して f に戻るか検算 |
-| `--desmos` | Desmos のグラフを作る |
+| `-f series` / `latex` / `table` / `json` | Output format |
+| `--digits K` | Also show numerical approximations |
+| `--check` | Verify by composing back to f |
+| `--desmos` | Create a Desmos graph |
 
-式が `-` で始まるときは `--` の後に置いてください（`python -m func_sqrt -- "-8*x + x**2"`）
+If the expression starts with `-`, put it after `--` (`python -m func_sqrt -- "-8*x + x**2"`)
 
 ## Python
 
@@ -78,7 +80,7 @@ functional_root(a, 3)
 fractional_iterate(a, "3/2")
 ```
 
-級数の演算（`compose`, `iterate`, `inverse` など）は `func_sqrt.series` にあります
+Series operations (`compose`, `iterate`, `inverse`, etc.) are in `func_sqrt.series`
 
 ## Web API
 
@@ -96,41 +98,41 @@ curl "https://api.naisu.moe/func_sqrt?f=sinh(x)&n=11"
 }
 ```
 
-| パラメータ | |
+| Parameter | |
 | --- | --- |
-| `f` | 式（`derivs` / `coeffs` でも可） |
-| `n` | 次数（最大 30） |
-| `order` | m 乗根の m（最大 6） |
+| `f` | Expression (or `derivs` / `coeffs`) |
+| `n` | Degree (max 30) |
+| `order` | m for the m-th root (max 6) |
 | `iterate` | `p/q` |
 | `multiplier` | g'(0) |
-| `desmos` | `1` で Desmos のリンクを付ける |
+| `desmos` | `1` to include a Desmos link |
 
-`https://api.naisu.moe/func_sqrt` をパラメータなしで開くと使い方を返します
+Opening `https://api.naisu.moe/func_sqrt` without parameters returns usage information
 
-## 仕組み
+## How it works
 
-`g(x) = b_1 x + b_2 x^2 + …` とおいて、`g^[m]` と `f` の係数を低次から比べます
+Write `g(x) = b_1 x + b_2 x^2 + …` and compare the coefficients of `g^[m]` and `f` from low to high degree
 
-`b_1` は `f'(0)` の m 乗根で、`n ≥ 2` では `x^n` の係数が `b_n` の一次式
+`b_1` is an m-th root of `f'(0)`, and for `n ≥ 2` the coefficient of `x^n` is linear in `b_n`:
 
 ```
-λ_n b_n + (b_1, …, b_{n-1} で決まる項),   λ_n = Σ_{j=0}^{m-1} b_1^j b_1^{n(m-1-j)}
+λ_n b_n + (terms determined by b_1, …, b_{n-1}),   λ_n = Σ_{j=0}^{m-1} b_1^j b_1^{n(m-1-j)}
 ```
 
-になるので、`b_n` が一つに決まります
+so `b_n` is determined uniquely
 
-`λ_n = 0`（`f'(0) = 1` で `g'(0) = -1` など）のときは決まりません
+It is not determined when `λ_n = 0` (for example `f'(0) = 1` with `g'(0) = -1`)
 
-実際の計算では、次の方法で `g^[m]` を作り直さずに直接求めています（計算量はおよそ N³）
+In practice, the series is computed directly without rebuilding `g^[m]` each time (roughly N³ operations):
 
-- `f'(0) = 1` のとき：`M_{n,k} = [x^n] f^k` とおくと `f^[t] = Σ_l binom(t, l) (M - I)^l x` で、`M - I` は冪零なので有限和になります
-- `f'(0) = -1` のとき：`h = f∘f` に上の方法を使い、`f^[t] = f∘h^[(t-1)/2]` とします
-- それ以外（`f'(0)` が 1 の累乗根でないとき）：`f` と入れ替え可能（`g∘f = f∘g`）で `g'(0) = f'(0)^t` の級数を低次から決めます
+- When `f'(0) = 1`: with `M_{n,k} = [x^n] f^k`, `f^[t] = Σ_l binom(t, l) (M - I)^l x`, which is a finite sum because `M - I` is nilpotent
+- When `f'(0) = -1`: apply the method above to `h = f∘f` and take `f^[t] = f∘h^[(t-1)/2]`
+- Otherwise (when `f'(0)` is not a root of unity): determine, from low to high degree, the series that commutes with `f` (`g∘f = f∘g`) and has `g'(0) = f'(0)^t`
 
-分数回反復 `f^[p/q]` も、q 乗根を p 回合成せずに直接求めます
+Fractional iterates `f^[p/q]` are also computed directly, without composing the q-th root p times
 
-係数に `√2` などの代数的数があるときは、それを含む代数体の中で計算します
+When the coefficients contain algebraic numbers such as `√2`, the computation is done in the algebraic number field containing them
 
-## ライセンス
+## License
 
 MIT
