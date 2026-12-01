@@ -20,7 +20,7 @@ from sympy.parsing.sympy_parser import (
 )
 
 from . import __version__
-from .core import FunctionalRootError, functional_root, principal_root
+from .core import FunctionalRootError, fractional_iterate, functional_root, principal_root, progress_stage
 from .desmos import DesmosError, build_state, create_link
 from .formatting import format_series
 from .series import from_derivatives, from_expr, iterate, to_derivatives
@@ -219,6 +219,7 @@ def _compute(params: Mapping[str, str], desmos_link=create_link) -> dict:
     if source == "f":
         n = _int_param(params, "n", 10, 1, max_n)
         f_expr = safe_parse(params["f"])
+        progress_stage("f(x) をテイラー展開しています", 0.0, 0.0)
         a = from_expr(f_expr, n, X)
     else:
         values = _number_list(params[source])
@@ -241,15 +242,21 @@ def _compute(params: Mapping[str, str], desmos_link=create_link) -> dict:
             raise ApiError(f"iterate の分子・分母は絶対値 {lim} 以下にしてください")
         q = int(t.q)
         multiplier = _branch_multiplier(params, a, q, multiplier)
+        # 進み具合: 反復を前半、検算用の q 乗根を後半に割り当てる (q = 1 なら反復だけ)
+        progress_stage(f"f の {t} 回反復を計算しています", 0.0, 1.0 if q == 1 else 0.5)
+        b = fractional_iterate(a, t, multiplier=multiplier)
+        if q > 1:
+            progress_stage(f"検算用に関数的 {q} 乗根を計算しています", 0.5, 1.0)
         root = a if q == 1 else functional_root(a, q, multiplier=multiplier)
-        b = iterate(root, int(t.p), len(a) - 1)
         result["iterate"] = str(t)
     else:
         q = _int_param(params, "order", 2, 1, LIMITS["max_order"])
         multiplier = _branch_multiplier(params, a, q, multiplier)
+        progress_stage(f"関数的 {q} 乗根を計算しています")
         root = b = functional_root(a, q, multiplier=multiplier)
         result["order"] = q
 
+    progress_stage("結果を整えています", 0.0, 0.0)
     result.update(
         {
             "f_series": format_series(a),

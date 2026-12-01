@@ -23,7 +23,8 @@ n = 2, 3, ... の順に b_n を決める。g^[m] の x^n の係数は b_n につ
 
 from __future__ import annotations
 
-from typing import Sequence
+import time
+from typing import Callable, Optional, Sequence
 
 import sympy as sp
 
@@ -36,7 +37,52 @@ __all__ = [
     "functional_sqrt",
     "fractional_iterate",
     "verify",
+    "set_progress",
+    "progress_stage",
 ]
+
+
+# ---- 進み具合の報告 (ブラウザでのプログレスバー用。登録しなければ何もしない) ----
+_progress_callback: Optional[Callable[[str, Optional[float]], None]] = None
+_progress_state = {"label": "", "lo": 0.0, "hi": 1.0, "last": 0.0}
+
+
+def set_progress(callback: Optional[Callable[[str, Optional[float]], None]]) -> None:
+    """計算の進み具合を受け取る関数を登録する (None で解除)。
+
+    callback(label, frac) の label は今の段階の説明、frac は 0〜1 の進み具合
+    (測れない段階では None)。呼び出しは 0.1 秒に 1 回程度に間引かれる。
+    """
+    global _progress_callback
+    _progress_callback = callback
+
+
+def progress_stage(label: str, lo: float = 0.0, hi: float = 1.0) -> None:
+    """これからの計算の段階を設定する。以後の報告は [lo, hi] の範囲に割り当てられる。"""
+    _progress_state.update(label=label, lo=lo, hi=hi, last=0.0)
+    if _progress_callback is not None:
+        _progress_callback(label, None if lo >= hi else lo)
+
+
+def _report(frac: float) -> None:
+    if _progress_callback is None:
+        return
+    now = time.monotonic()
+    if now - _progress_state["last"] < 0.1:
+        return
+    _progress_state["last"] = now
+    lo, hi = _progress_state["lo"], _progress_state["hi"]
+    if lo >= hi:
+        return
+    frac = min(max(frac, 0.0), 1.0)
+    _progress_callback(_progress_state["label"], lo + (hi - lo) * frac)
+
+
+def _cubic(done: int, total: int) -> float:
+    """1 回あたりの手間が (残り)^2 に比例するループの進み具合 (全体で total^3 / 3)。"""
+    if total <= 0:
+        return 1.0
+    return 1.0 - ((total - done) / total) ** 3
 
 
 class FunctionalRootError(ValueError):
@@ -115,6 +161,10 @@ def functional_root(a: Sequence, m: int = 2, *, multiplier=None) -> Series:
             )
     b[1] = b1
 
+    fast = _fast_iterate(a, sp.Rational(1, m), b1)
+    if fast is not None:
+        return fast
+
     if all(sp.sympify(c).is_Rational for c in a):
         # 有理数係数なら代数体 Q(b_1) の要素のまま計算する (速く、式も膨らまない)
         algebraic = _root_in_number_field(a, m, b1)
@@ -122,6 +172,7 @@ def functional_root(a: Sequence, m: int = 2, *, multiplier=None) -> Series:
             return algebraic
 
     for n in range(2, N + 1):
+        _report((n / N) ** 4)
         lam = _linear_factor(b1, n, m)
         if _is_zero(lam):
             raise FunctionalRootError(
@@ -166,13 +217,10 @@ def _root_in_number_field(a: Series, m: int, b1: sp.Expr) -> Series | None:
             R[0] += outer[k]
         return R
 
-    a1 = sp.Rational(a[1])
-    if a1 not in (1, -1):
-        return _commuting_root(A, K, t, N, zero)
-
     b = [zero] * (N + 1)
     b[1] = t
     for n in range(2, N + 1):
+        _report((n / N) ** 4)
         lam = sum((t**j * t ** (n * (m - 1 - j)) for j in range(m)), zero)
         if not lam:
             raise FunctionalRootError(
@@ -187,25 +235,162 @@ def _root_in_number_field(a: Series, m: int, b1: sp.Expr) -> Series | None:
     return [sp.expand(K.to_sympy(c)) for c in b]
 
 
-def _commuting_root(A, K, t, N, zero) -> Series:
-    """f'(0) = a_1 が ±1 でないときの高速版: g∘f = f∘g から係数を順に決める。
+def _power_of(v, g, max_exp: int = 60):
+    """v = r·g^e (r は有理数、1 ≤ e ≤ max_exp) と書けるなら (e, r)、書けなければ None。"""
+    for e in range(1, max_exp + 1):
+        r = sp.sympify(v) / g**e
+        if r.is_Rational:
+            return e, r
+    return None
 
-    a_1 が 1 の累乗根でなければ、f と入れ替え可能 (g∘f = f∘g) で g'(0) = b_1 の級数は
-    ただ 1 つに決まる。b_1^m = a_1 なら g^[m] も f と入れ替え可能で g^[m]'(0) = a_1 なので、
-    一意性から g^[m] = f、つまり g が求める関数的 m 乗根になる (m 回合成しなくてよい)。
+
+def _field_for(values, max_degree: int = 64):
+    """values をすべて含む体 K (Q か代数体) と、K の要素に変換した値を返す。作れなければ (None, None)。
+
+    無理数を「生成元の累乗の有理数倍」として表す (2^(1/3) = (2^(1/15))^5、√2 = (2^(1/4))^2 など)。
+    生成元が 1 つなら Q(g)、2 つ以上なら原始元 θ を求め、各生成元の θ による表し方から
+    体の要素を直接作る。sympy の体の同型の計算 (次数が大きいと非常に遅い) を使わないので速い。
+    体の次数が max_degree を超えるときや、代数的数でないときは None (従来の方法で計算する)。
+    """
+    vals = [sp.sympify(v) for v in values]
+    irrational = []
+    for v in vals:
+        if not v.is_Rational and all(v != w for w in irrational):
+            irrational.append(v)
+    try:
+        if not irrational:
+            return sp.QQ, [sp.QQ.from_sympy(v) for v in vals]
+        degree = {v: sp.minimal_polynomial(v, polys=True).degree() for v in irrational}
+        gens = []
+        for v in sorted(irrational, key=lambda w: -degree[w]):
+            if not any(_power_of(v, g) is not None for g in gens):
+                gens.append(v)
+        total = 1
+        for g in gens:
+            total *= degree[g]
+        if total > max_degree:
+            return None, None
+        if len(gens) == 1:
+            K = sp.QQ.algebraic_field(gens[0])
+            G = [K.from_sympy(gens[0])]
+        else:
+            X = sp.Dummy("x")
+            _, coeffs, reps = sp.primitive_element(gens, X, ex=True)
+            theta = sum(c * g for c, g in zip(coeffs, gens))
+            K = sp.QQ.algebraic_field(theta)
+            ANP = type(K.one)
+            G = [ANP([K.dom.convert(c) for c in rep], K.one.mod, K.dom) for rep in reps]
+        conv = []
+        for v in vals:
+            if v.is_Rational:
+                conv.append(K.from_sympy(v))
+                continue
+            for g, gk in zip(gens, G):
+                pr = _power_of(v, g)
+                if pr is not None:
+                    e, r = pr
+                    conv.append(K.from_sympy(r) * gk**e)
+                    break
+            else:
+                return None, None
+        return K, conv
+    except Exception:  # 代数的数でない (pi など)、または変換できない
+        return None, None
+
+
+def _compose_K(outer, inner, N, K, rng=(0.0, 1.0)):
+    """outer(inner(x)) を N 次まで (係数は K の要素、inner(0) = 0)。"""
+    zero = K.zero
+    R = [zero] * (N + 1)
+    R[0] = outer[0]
+    pw = inner[: N + 1] + [zero] * (N + 1 - len(inner[: N + 1]))
+    for k in range(1, N + 1):
+        _report(rng[0] + (rng[1] - rng[0]) * _cubic(k, N))
+        if outer[k]:
+            for n in range(k, N + 1):
+                if pw[n]:
+                    R[n] += outer[k] * pw[n]
+        if k < N:
+            new = [zero] * (N + 1)
+            for i in range(k, N + 1):
+                if pw[i]:
+                    for j in range(1, N + 1 - i):
+                        if inner[j]:
+                            new[i + j] += pw[i] * inner[j]
+            pw = new
+    return R
+
+
+def _unipotent_K(A, K, t, N, rng=(0.0, 1.0)):
+    """f'(0) = 1 の f の t 回反復 (t は有理数) を計算量 N^3 で求める (係数は K の要素)。
+
+    反復行列 M_{n,k} = [x^n] f^k を使うと、g∘f の係数は M·(g の係数) になるので、
+    f の t 回反復の係数は M^t e_1 = Σ_l binom(t, l) (M − I)^l e_1 (e_1 は恒等写像 x)。
+    M − I は狭義下三角 (冪零) なので、和は l = N − 1 で止まる。t = 1/m なら関数的 m 乗根、
+    t = p/q なら、q 乗根を p 回合成しなくても分数回反復 f^[p/q] が直接求まる。
+    """
+    zero, one = K.zero, K.one
+    # F[k][n] = [x^n] f^k  (k = 1..N)
+    lo, hi = rng
+    mid = (lo + hi) / 2
+    F = [None, list(A)]
+    for k in range(2, N + 1):
+        _report(lo + (mid - lo) * _cubic(k, N))
+        prev = F[k - 1]
+        cur = [zero] * (N + 1)
+        for n in range(k, N + 1):
+            s = zero
+            for i in range(1, n - k + 2):
+                if A[i] and prev[n - i]:
+                    s += A[i] * prev[n - i]
+            cur[n] = s
+        F.append(cur)
+    tK = K.from_sympy(sp.Rational(t))
+    v = [zero] * (N + 1)
+    v[1] = one                             # (M − I)^0 e_1
+    out = v[:]
+    coef = one                             # binom(t, l)
+    for l in range(1, N):
+        _report(mid + (hi - mid) * _cubic(l, N))
+        new = [zero] * (N + 1)             # v ← (M − I) v ;  (M v)_n = Σ_k F[k][n] v_k
+        for n in range(l + 1, N + 1):
+            s = zero
+            for kk in range(l, n):
+                if v[kk] and F[kk][n]:
+                    s += F[kk][n] * v[kk]
+            new[n] = s
+        v = new
+        coef = coef * (tK - K.from_sympy(sp.Integer(l - 1))) / K.from_sympy(sp.Integer(l))
+        if not any(v):
+            break
+        for n in range(l + 1, N + 1):
+            if v[n]:
+                out[n] += coef * v[n]
+    return out
+
+
+def _commuting_K(A, K, b1, N, rng=(0.0, 1.0)):
+    """f'(0) = a_1 が 1 の累乗根でないとき、f と入れ替え可能 (g∘f = f∘g) で g'(0) = b_1 の級数。
+
+    a_1 が 1 の累乗根でなければ、この級数はただ 1 つに決まる。b_1 = a_1^t のとき、
+    f の t 回反復もこの性質を持つので、一意性からこれが f^[t] になる
+    (関数的 m 乗根なら t = 1/m。m 回合成して確かめる必要もない)。
 
     x^n の係数を比べると
-        [x^n] g∘f = Σ_k b_k [x^n] f^k        (f^k は有理数なので最初に計算しておける)
+        [x^n] g∘f = Σ_k b_k [x^n] f^k
         [x^n] f∘g = Σ_j a_j [x^n] g^j
     で、b_n が入るのは g∘f 側の b_n a_1^n と f∘g 側の a_1 b_n だけなので
         b_n (a_1^n - a_1) = Σ_{j≥2} a_j [x^n] g^j - Σ_{k<n} b_k [x^n] f^k
-    となる。[x^n] g^j (j ≥ 2) は b_1, ..., b_{n-1} だけで決まるので、低次から順に求まる。
+    となり、低次から順に求まる。a_1^n = a_1 となる n があれば None を返す。
     """
+    zero, one = K.zero, K.one
     a1 = A[1]
-    # F[k][n] = [x^n] f^k
-    F = [[zero] * (N + 1) for _ in range(N + 1)]
-    F[0][0] = K.one
+    lo, hi = rng
+    mid = (lo + hi) / 2
+    F = [[zero] * (N + 1) for _ in range(N + 1)]   # F[k][n] = [x^n] f^k
+    F[0][0] = one
     for k in range(1, N + 1):
+        _report(lo + (mid - lo) * _cubic(k, N))
         prev, cur = F[k - 1], F[k]
         for n in range(k, N + 1):
             s = zero
@@ -213,15 +398,17 @@ def _commuting_root(A, K, t, N, zero) -> Series:
                 if A[i] and prev[n - i]:
                     s += A[i] * prev[n - i]
             cur[n] = s
-    # G[j][n] = [x^n] g^j (b が決まるたびに埋めていく)
-    G = [[zero] * (N + 1) for _ in range(N + 1)]
-    G[0][0] = K.one
+    G = [[zero] * (N + 1) for _ in range(N + 1)]   # G[j][n] = [x^n] g^j (b が決まるたびに埋める)
+    G[0][0] = one
     b = [zero] * (N + 1)
-    b[1] = t
-    G[1][1] = t
+    b[1] = b1
+    G[1][1] = b1
     a1_pow = a1
     for n in range(2, N + 1):
+        _report(mid + (hi - mid) * (n / N) ** 3)
         a1_pow *= a1                       # a_1^n
+        if a1_pow == a1:
+            return None
         for j in range(2, n + 1):          # [x^n] g^j は b_1..b_{n-1} だけで決まる
             s = zero
             prev = G[j - 1]
@@ -238,7 +425,55 @@ def _commuting_root(A, K, t, N, zero) -> Series:
                 rhs -= b[k] * F[k][n]
         b[n] = rhs / (a1_pow - a1)
         G[1][n] = b[n]
-    return [sp.expand(K.to_sympy(c)) for c in b]
+    return b
+
+
+def _fast_iterate(a: Series, t, b1) -> Series | None:
+    """f の t 回反復 (g'(0) = b1 の解) を速い方法で求める。使えない場合は None。
+
+    * f'(0) = 1、b1 = 1        : 反復行列の方法 (_unipotent_K)
+    * f'(0) = −1               : h = f∘f (h'(0) = 1) を使い、b1 = −1 なら f∘h^[(t−1)/2]、
+                                 b1 = 1 なら h^[t/2]
+    * f'(0) が 1 の累乗根でない : f と入れ替え可能な級数 (_commuting_K)
+
+    係数がすべて有理数なら Q、√2 などを含むならそれを含む代数体の中で計算する。
+    """
+    N = len(a) - 1
+    if N < 1 or not _is_zero(a[0]) or _is_zero(a[1]):
+        return None
+    K, conv = _field_for(list(a) + [b1])
+    if K is None:
+        return None
+    A, B1 = conv[:-1], conv[-1]
+    one = K.one
+    a1 = A[1]
+    t = sp.Rational(t)
+    if a1 == one:
+        if B1 != one:
+            return None
+        out = _unipotent_K(A, K, t, N)
+    elif a1 == -one:
+        h = _compose_K(A, A, N, K, rng=(0.0, 0.2))
+        if B1 == -one:
+            u = _unipotent_K(h, K, (t - 1) / 2, N, rng=(0.2, 0.8))
+            out = _compose_K(A, u, N, K, rng=(0.8, 1.0))
+        elif B1 == one:
+            out = _unipotent_K(h, K, t / 2, N, rng=(0.2, 1.0))
+        else:
+            return None
+    else:
+        out = _commuting_K(A, K, B1, N)
+        if out is None:
+            return None
+    return [sp.expand(K.to_sympy(c)) for c in out]
+
+
+def unipotent_iterate(a: Series, t) -> Series:
+    """f'(0) = 1 の f の t 回反復 (g'(0) = 1)。"""
+    out = _fast_iterate(to_series(a), t, sp.Integer(1))
+    if out is None:
+        raise ValueError("f(0) = 0、f'(0) = 1 で、係数が代数的数の f にだけ使えます")
+    return out
 
 
 def functional_sqrt(a: Sequence, *, multiplier=None) -> Series:
@@ -258,6 +493,23 @@ def fractional_iterate(a: Sequence, t, *, multiplier=None) -> Series:
     p, q = int(t.p), int(t.q)
     a = to_series(a)
     N = len(a) - 1
+    if N >= 1 and not _is_zero(a[0]):
+        raise FunctionalRootError(
+            "f(0) が 0 ではありません。x=0 を不動点とする関数のみ対応しています。"
+        )
+    if N >= 1 and not _is_zero(a[1]):
+        if q == 1:
+            b1 = clean(sp.sympify(a[1]) ** p)
+        else:
+            r = principal_root(a[1], q) if multiplier is None else clean(sp.sympify(multiplier))
+            if not _is_zero(r**q - a[1]):
+                raise ValueError(
+                    f"multiplier={r} は条件 multiplier^{q} = f'(0) = {a[1]} を満たしません"
+                )
+            b1 = clean(r**p)
+        fast = _fast_iterate(a, t, b1)
+        if fast is not None:
+            return fast
     root = a if q == 1 else functional_root(a, q, multiplier=multiplier)
     return iterate(root, p, N)
 
