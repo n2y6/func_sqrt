@@ -22,6 +22,7 @@ from typing import Sequence
 
 import sympy as sp
 
+from .errors import FuncSqrtError
 from .formatting import format_series
 
 __all__ = ["DesmosError", "series_latex", "expr_latex", "build_state", "create_link"]
@@ -32,7 +33,7 @@ CALC_URL = "https://www.desmos.com/calculator/"
 COLORS = {"f": "#c74440", "g": "#2d70b3", "check": "#388c46", "error": "#6042a6"}
 
 
-class DesmosError(RuntimeError):
+class DesmosError(FuncSqrtError):
     """Desmos への保存に失敗した。"""
 
 
@@ -61,7 +62,7 @@ def _desmos_fix(latex: str) -> str:
 def _check_real(coeffs: Sequence) -> None:
     for c in coeffs:
         if sp.sympify(c).has(sp.I):
-            raise DesmosError("係数に虚数が含まれるため Desmos では描けません")
+            raise DesmosError("desmos_complex", "Desmos cannot plot complex coefficients")
 
 
 def series_latex(coeffs: Sequence) -> str:
@@ -74,7 +75,7 @@ def expr_latex(expr) -> str:
     """sympy の式を Desmos で使える LaTeX にする (log は自然対数 \\ln)。"""
     expr = sp.sympify(expr)
     if expr.has(sp.I):
-        raise DesmosError("式に虚数が含まれるため Desmos では描けません")
+        raise DesmosError("desmos_complex", "Desmos cannot plot complex expressions")
     return _desmos_fix(sp.latex(expr, ln_notation=True, inv_trig_style="full"))
 
 
@@ -195,7 +196,7 @@ def create_link(state: dict, *, timeout: float = 15.0) -> str:
             data = json.loads(res.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:200]
-        raise DesmosError(f"Desmos への保存に失敗しました (HTTP {exc.code}): {detail}") from exc
+        raise DesmosError("desmos_failed", f"could not save to Desmos (HTTP {exc.code}): {detail}", detail=f"HTTP {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        raise DesmosError(f"Desmos への保存に失敗しました: {exc}") from exc
+        raise DesmosError("desmos_failed", f"could not save to Desmos: {exc}", detail=exc) from exc
     return CALC_URL + data.get("hash", graph_hash)

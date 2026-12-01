@@ -7,6 +7,7 @@ from typing import Sequence
 
 import sympy as sp
 
+from .errors import FuncSqrtError
 from .series import to_derivatives
 
 __all__ = ["format_series", "format_table", "format_json"]
@@ -54,7 +55,7 @@ def format_series(
     style には ``"plain"`` (既定) か ``"latex"`` を指定する。
     """
     if style not in ("plain", "latex"):
-        raise ValueError(f"未対応の style です: {style!r}")
+        raise FuncSqrtError("unknown_style", f"unknown style: {style!r}", style=style)
     term = _plain_term if style == "plain" else _latex_term
     parts: list[str] = []
     for n, c in enumerate(coeffs):

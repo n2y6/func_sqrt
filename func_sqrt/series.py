@@ -14,6 +14,8 @@ from typing import Iterable, List, Sequence
 
 import sympy as sp
 
+from .errors import FuncSqrtError
+
 Series = List[sp.Expr]
 
 __all__ = [
@@ -53,13 +55,13 @@ def parse_number(text: str) -> sp.Expr:
     """``'1'``, ``'-1/2'``, ``'0.5'``, ``'sqrt(2)'`` などを厳密な sympy の数に変換する。"""
     text = text.strip()
     if not text:
-        raise ValueError("空の値は数として解釈できません")
+        raise FuncSqrtError("empty_number", "an empty value cannot be read as a number")
     try:
         value = sp.nsimplify(text, rational=True)
     except (sp.SympifyError, TypeError, SyntaxError) as exc:
-        raise ValueError(f"数として解釈できません: {text!r}") from exc
+        raise FuncSqrtError("invalid_number", f"cannot read as a number: {text!r}", text=text) from exc
     if value.free_symbols:
-        raise ValueError(f"変数を含む値は指定できません: {text!r}")
+        raise FuncSqrtError("number_has_variable", f"values must not contain variables: {text!r}", text=text)
     return value
 
 
@@ -110,15 +112,17 @@ def from_expr(expr, N: int, var: sp.Symbol | str = "x") -> Series:
     extra = expr.free_symbols - {x}
     if extra:
         names = ", ".join(sorted(s.name for s in extra))
-        raise ValueError(f"変数 {x} 以外の記号が含まれています: {names}")
+        raise FuncSqrtError("unknown_symbol", f"contains symbols other than {x}: {names}", var=x, names=names)
     poly = sp.series(expr, x, 0, N + 1).removeO()
     poly = sp.expand(poly)
     # x^x = 1 + x log x + ... や sqrt(x) のように x=0 で解析的でない関数は
     # 展開に log x や分数べきが残るので、テイラー展開できないとしてはじく
     if poly.has(sp.Order) or not poly.is_polynomial(x):
-        raise ValueError(
-            f"{str(expr).replace('**', '^')} は x=0 でテイラー展開できません "
-            "(log x や x の分数乗などが現れます)"
+        shown = str(expr).replace("**", "^")
+        raise FuncSqrtError(
+            "not_analytic",
+            f"{shown} has no Taylor expansion at x=0 (log x or fractional powers of x appear)",
+            expr=shown,
         )
     return [clean(poly.coeff(x, n)) for n in range(N + 1)]
 
@@ -148,7 +152,7 @@ def compose(outer: Sequence, inner: Sequence, N: int | None = None) -> Series:
     if N is None:
         N = min(len(outer), len(inner)) - 1
     if inner and sp.sympify(inner[0]) != 0:
-        raise ValueError("内側の級数の定数項が 0 ではないため合成できません")
+        raise FuncSqrtError("compose_nonzero_constant", "cannot compose: the inner series has a nonzero constant term")
     outer = truncate(outer, N)
     inner = truncate(inner, N)
     result = [sp.Integer(0)] * (N + 1)
@@ -179,9 +183,9 @@ def inverse(a: Sequence, N: int | None = None) -> Series:
         N = len(a) - 1
     a = truncate(a, N)
     if a[0] != 0:
-        raise ValueError("f(0) ≠ 0 なので逆関数の級数は作れません")
+        raise FuncSqrtError("inverse_nonzero_constant", "no inverse series: f(0) ≠ 0")
     if N >= 1 and sp.simplify(a[1]) == 0:
-        raise ValueError("f'(0) = 0 なので逆関数の級数は作れません")
+        raise FuncSqrtError("inverse_zero_derivative", "no inverse series: f'(0) = 0")
     c = [sp.Integer(0)] * (N + 1)
     if N == 0:
         return c

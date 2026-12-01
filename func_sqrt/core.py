@@ -28,6 +28,7 @@ from typing import Callable, Optional, Sequence
 
 import sympy as sp
 
+from .errors import FuncSqrtError
 from .series import Series, clean, compose, iterate, to_series, truncate
 
 __all__ = [
@@ -85,7 +86,7 @@ def _cubic(done: int, total: int) -> float:
     return 1.0 - ((total - done) / total) ** 3
 
 
-class FunctionalRootError(ValueError):
+class FunctionalRootError(FuncSqrtError):
     """関数的累乗根が (この方法で) 一意に定まらないときに送出される。"""
 
 
@@ -136,28 +137,31 @@ def functional_root(a: Sequence, m: int = 2, *, multiplier=None) -> Series:
     g のテイラー係数 ``[0, b_1, ..., b_N]``。
     """
     if not isinstance(m, int) or m < 1:
-        raise ValueError(f"m は 1 以上の整数で指定してください (m={m!r})")
+        raise FuncSqrtError("invalid_order", f"m must be a positive integer (m={m!r})", m=m)
     a = to_series(a)
     N = len(a) - 1
     if N < 0:
-        raise ValueError("係数が 1 つもありません")
+        raise FuncSqrtError("no_coefficients", "no coefficients given")
     if not _is_zero(a[0]):
         raise FunctionalRootError(
-            "f(0) が 0 ではありません。x=0 を不動点とする関数のみ対応しています。"
+            "nonzero_constant",
+            "f(0) is not 0; only functions with a fixed point at x = 0 are supported",
         )
     b: Series = [sp.Integer(0)] * (N + 1)
     if N == 0:
         return b
     if _is_zero(a[1]):
-        raise FunctionalRootError("f'(0) = 0 の場合、この方法では適切な展開ができません。")
+        raise FunctionalRootError("zero_derivative", "f'(0) = 0 is not supported by this method")
 
     if multiplier is None:
         b1 = principal_root(a[1], m)
     else:
         b1 = clean(sp.sympify(multiplier))
         if not _is_zero(b1**m - a[1]):
-            raise ValueError(
-                f"multiplier={b1} は条件 multiplier^{m} = f'(0) = {a[1]} を満たしません"
+            raise FuncSqrtError(
+                "bad_multiplier",
+                f"multiplier={b1} does not satisfy multiplier^{m} = f'(0) = {a[1]}",
+                value=b1, m=m, a1=a[1],
             )
     b[1] = b1
 
@@ -176,8 +180,9 @@ def functional_root(a: Sequence, m: int = 2, *, multiplier=None) -> Series:
         lam = _linear_factor(b1, n, m)
         if _is_zero(lam):
             raise FunctionalRootError(
-                f"n={n} で b_{n} の係数 λ_{n} が 0 になり、解が一意に決まりません "
-                f"(g'(0) = {b1})。"
+                "not_unique",
+                f"λ_{n} = 0 at n={n}, so b_{n} is not determined uniquely (g'(0) = {b1})",
+                n=n, b1=b1,
             )
         # b_n = 0 のまま g^[m] を n 次まで計算し、x^n の係数を見る
         h = iterate(b[: n + 1], m, n)
@@ -224,8 +229,9 @@ def _root_in_number_field(a: Series, m: int, b1: sp.Expr) -> Series | None:
         lam = sum((t**j * t ** (n * (m - 1 - j)) for j in range(m)), zero)
         if not lam:
             raise FunctionalRootError(
-                f"n={n} で b_{n} の係数 λ_{n} が 0 になり、解が一意に決まりません "
-                f"(g'(0) = {b1})。"
+                "not_unique",
+                f"λ_{n} = 0 at n={n}, so b_{n} is not determined uniquely (g'(0) = {b1})",
+                n=n, b1=b1,
             )
         # b_n = 0 のまま g^[m] を n 次まで計算し、x^n の係数を見る
         h = [zero, one] + [zero] * (n - 1)
@@ -472,7 +478,7 @@ def unipotent_iterate(a: Series, t) -> Series:
     """f'(0) = 1 の f の t 回反復 (g'(0) = 1)。"""
     out = _fast_iterate(to_series(a), t, sp.Integer(1))
     if out is None:
-        raise ValueError("f(0) = 0、f'(0) = 1 で、係数が代数的数の f にだけ使えます")
+        raise FuncSqrtError("unipotent_only", "only for f with f(0) = 0, f'(0) = 1 and algebraic coefficients")
     return out
 
 
@@ -495,7 +501,8 @@ def fractional_iterate(a: Sequence, t, *, multiplier=None) -> Series:
     N = len(a) - 1
     if N >= 1 and not _is_zero(a[0]):
         raise FunctionalRootError(
-            "f(0) が 0 ではありません。x=0 を不動点とする関数のみ対応しています。"
+            "nonzero_constant",
+            "f(0) is not 0; only functions with a fixed point at x = 0 are supported",
         )
     if N >= 1 and not _is_zero(a[1]):
         if q == 1:
@@ -503,8 +510,10 @@ def fractional_iterate(a: Sequence, t, *, multiplier=None) -> Series:
         else:
             r = principal_root(a[1], q) if multiplier is None else clean(sp.sympify(multiplier))
             if not _is_zero(r**q - a[1]):
-                raise ValueError(
-                    f"multiplier={r} は条件 multiplier^{q} = f'(0) = {a[1]} を満たしません"
+                raise FuncSqrtError(
+                    "bad_multiplier",
+                    f"multiplier={r} does not satisfy multiplier^{q} = f'(0) = {a[1]}",
+                    value=r, m=q, a1=a[1],
                 )
             b1 = clean(r**p)
         fast = _fast_iterate(a, t, b1)
