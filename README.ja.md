@@ -24,19 +24,23 @@ x + (1/12)x^3 - (1/160)x^5 + (53/40320)x^7 - (23/71680)x^9 + (92713/1277337600)x
 Python 3.9+ と [sympy](https://www.sympy.org/) が必要です
 
 ```bash
-pip install -r requirements.txt   # 依存だけ入れる
+pip install git+https://github.com/n2y6/func_sqrt.git
+pip install "func-sqrt[flint] @ git+https://github.com/n2y6/func_sqrt.git"   # 任意: 高速な FLINT バックエンド
+```
+
+ローカルのクローンから入れる場合:
+
+```bash
+git clone https://github.com/n2y6/func_sqrt.git
+cd func_sqrt
 pip install -e .                   # func-sqrt コマンドとして入れる
-pip install python-flint           # 任意: 高速な FLINT バックエンド
+pip install -e ".[flint]"          # 任意: 高速な FLINT バックエンド
+pip install -r requirements.txt   # 依存だけ入れる
 ```
 
 ### `sympy` だけで使う場合
 
-`python-flint` は任意です。基本の依存だけ入れます。
-
-```bash
-pip install -r requirements.txt
-pip install -e .
-```
+`python-flint` は任意です。上の基本インストール（`[flint]` なし）では sympy だけを使います。
 
 このとき、既定の `engine="auto"` は自動的に sympy を使います。
 

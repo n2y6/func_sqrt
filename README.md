@@ -24,19 +24,23 @@ Works for functions with `f(0) = 0` and `f'(0) ≠ 0`
 Requires Python 3.9+ and [sympy](https://www.sympy.org/)
 
 ```bash
-pip install -r requirements.txt   # dependencies only
+pip install git+https://github.com/n2y6/func_sqrt.git
+pip install "func-sqrt[flint] @ git+https://github.com/n2y6/func_sqrt.git"   # optional: high-performance FLINT backends
+```
+
+From a local clone:
+
+```bash
+git clone https://github.com/n2y6/func_sqrt.git
+cd func_sqrt
 pip install -e .                   # install as the func-sqrt command
-pip install python-flint           # optional: high-performance FLINT backends
+pip install -e ".[flint]"          # optional: high-performance FLINT backends
+pip install -r requirements.txt   # dependencies only
 ```
 
 ### Using sympy only
 
-`python-flint` is optional. Install only the base requirements:
-
-```bash
-pip install -r requirements.txt
-pip install -e .
-```
+`python-flint` is optional. The base install above (without `[flint]`) uses sympy only.
 
 The default `engine="auto"` then uses sympy automatically.
 
