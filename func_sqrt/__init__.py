@@ -8,7 +8,7 @@
     'x + (1/12)x^3 - (1/160)x^5 + (53/40320)x^7 + O(x^8)'
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .core import (
     FunctionalRootError,
@@ -18,6 +18,7 @@ from .core import (
     principal_root,
     verify,
 )
+from .engines import flint_available, flint_crt_available
 from .formatting import format_json, format_series, format_table
 from .series import (
     compose,
@@ -47,4 +48,6 @@ __all__ = [
     "format_series",
     "format_table",
     "format_json",
+    "flint_available",
+    "flint_crt_available",
 ]

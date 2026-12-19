@@ -117,7 +117,14 @@ def _is_zero(value: sp.Expr) -> bool:
     return sp.simplify(value) == 0
 
 
-def functional_root(a: Sequence, m: int = 2, *, multiplier=None) -> Series:
+def functional_root(
+    a: Sequence,
+    m: int = 2,
+    *,
+    multiplier=None,
+    engine: str = "auto",
+    spill_dir: Optional[str] = None,
+) -> Series:
     """f の関数的 m 乗根 g (g^[m] = f) のテイラー係数を返す。
 
     Parameters
@@ -131,6 +138,12 @@ def functional_root(a: Sequence, m: int = 2, *, multiplier=None) -> Series:
         m 乗根を選ぶ。``multiplier**m == a_1`` を満たす必要がある。
         例えば f(x) = 4x + ... に対し ``multiplier=-2`` とすると
         g'(0) = -2 の枝の解が得られる。
+    engine:
+        ``"auto"`` (既定), ``"sympy"``, ``"flint"``, ``"flint_crt"``。
+        FLINT バックエンドは有理数係数・``f'(0) = 1``・平方根・``g'(0) = 1``
+        のときに使える。python-flint が無いときは ``auto`` が sympy に戻る。
+    spill_dir:
+        ``flint_crt`` が中間剰余を書き出すディレクトリ。省略時は一時ディレクトリ。
 
     Returns
     -------
@@ -164,6 +177,14 @@ def functional_root(a: Sequence, m: int = 2, *, multiplier=None) -> Series:
                 value=b1, m=m, a1=a[1],
             )
     b[1] = b1
+
+    from .engines import compute_flint_sqrt, resolve_engine
+
+    chosen = resolve_engine(
+        engine, a, m, b1, multiplier=multiplier, explicit=(engine not in (None, "auto"))
+    )
+    if chosen in ("flint", "flint_crt"):
+        return compute_flint_sqrt(a, chosen, spill_dir=spill_dir)
 
     fast = _fast_iterate(a, sp.Rational(1, m), b1)
     if fast is not None:
@@ -482,18 +503,28 @@ def unipotent_iterate(a: Series, t) -> Series:
     return out
 
 
-def functional_sqrt(a: Sequence, *, multiplier=None) -> Series:
+def functional_sqrt(
+    a: Sequence, *, multiplier=None, engine: str = "auto", spill_dir: Optional[str] = None
+) -> Series:
     """関数的平方根 g∘g = f のテイラー係数 (``functional_root(a, 2)`` と同じ)。"""
-    return functional_root(a, 2, multiplier=multiplier)
+    return functional_root(a, 2, multiplier=multiplier, engine=engine, spill_dir=spill_dir)
 
 
-def fractional_iterate(a: Sequence, t, *, multiplier=None) -> Series:
+def fractional_iterate(
+    a: Sequence,
+    t,
+    *,
+    multiplier=None,
+    engine: str = "auto",
+    spill_dir: Optional[str] = None,
+) -> Series:
     """分数回反復 f^[t] (t = p/q) のテイラー係数を返す。
 
     f の関数的 q 乗根 g を求め、それを p 回合成する (p < 0 なら逆関数を使う)。
     t = 1/2 なら関数的平方根、t = -1 なら逆関数、t = 3/2 なら f∘(√f) になる。
 
     ``multiplier`` は q 乗根 g の g'(0) を指定する (:func:`functional_root` 参照)。
+    ``engine`` と ``spill_dir`` は q 乗根の計算に渡される。
     """
     t = sp.Rational(sp.nsimplify(t, rational=True))
     p, q = int(t.p), int(t.q)
@@ -516,10 +547,18 @@ def fractional_iterate(a: Sequence, t, *, multiplier=None) -> Series:
                     value=r, m=q, a1=a[1],
                 )
             b1 = clean(r**p)
+        # Half-iterates can use the FLINT square-root backends; other iterates
+        # keep the original direct method.
+        if q == 2 and p == 1:
+            return functional_root(
+                a, 2, multiplier=multiplier, engine=engine, spill_dir=spill_dir
+            )
         fast = _fast_iterate(a, t, b1)
         if fast is not None:
             return fast
-    root = a if q == 1 else functional_root(a, q, multiplier=multiplier)
+    root = a if q == 1 else functional_root(
+        a, q, multiplier=multiplier, engine=engine, spill_dir=spill_dir
+    )
     return iterate(root, p, N)
 
 
