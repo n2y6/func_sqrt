@@ -29,6 +29,36 @@ pip install -e .                   # func-sqrt コマンドとして入れる
 pip install python-flint           # 任意: 高速な FLINT バックエンド
 ```
 
+### `sympy` だけで使う場合
+
+`python-flint` は任意です。基本の依存だけ入れます。
+
+```bash
+pip install -r requirements.txt
+pip install -e .
+```
+
+このとき、既定の `engine="auto"` は自動的に sympy を使います。
+
+`python-flint` が入っているときは、CLI の `--engine sympy` または Python の `engine="sympy"` で sympy を明示します。
+
+```bash
+python -m func_sqrt "exp(x)-1" -n 80 --engine sympy
+```
+
+```python
+from func_sqrt import from_expr, functional_sqrt
+
+a = from_expr("exp(x)-1", 80)
+functional_sqrt(a, engine="sympy")
+```
+
+`sympy` だけで使う利点:
+
+- ネイティブの C ライブラリ wheel が不要な、軽量な純 Python のインストールです（制限のある環境、古いまたは特殊なアーキテクチャ、Pyodide のようなブラウザ上の Python でも動きます）
+- 数学的に一般です。`√2` のような代数的係数、関数的 m 乗根（`--order m`）、分数回反復（`--iterate p/q`）、一般の `f'(0) ≠ 1` に対応します
+- 高次の FLINT 結果を照合する、独立した厳密な参照になります
+
 ## コマンドライン
 
 ```bash

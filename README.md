@@ -29,6 +29,36 @@ pip install -e .                   # install as the func-sqrt command
 pip install python-flint           # optional: high-performance FLINT backends
 ```
 
+### Using sympy only
+
+`python-flint` is optional. Install only the base requirements:
+
+```bash
+pip install -r requirements.txt
+pip install -e .
+```
+
+The default `engine="auto"` then uses sympy automatically.
+
+When `python-flint` is installed, force sympy with CLI `--engine sympy` or Python `engine="sympy"`:
+
+```bash
+python -m func_sqrt "exp(x)-1" -n 80 --engine sympy
+```
+
+```python
+from func_sqrt import from_expr, functional_sqrt
+
+a = from_expr("exp(x)-1", 80)
+functional_sqrt(a, engine="sympy")
+```
+
+Benefits of sympy-only mode:
+
+- Lightweight, pure-Python install with no native C library wheel required (works in restricted environments, older or unusual architectures, and browser-based Python such as Pyodide)
+- Full mathematical generality: algebraic coefficients such as `√2`, functional m-th roots (`--order m`), fractional iterates (`--iterate p/q`), and general `f'(0) ≠ 1`
+- An independent exact reference for cross-checking high-order FLINT results
+
 ## Command line
 
 ```bash
