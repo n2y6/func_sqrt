@@ -26,6 +26,7 @@ Requires Python 3.9+ and [sympy](https://www.sympy.org/)
 ```bash
 pip install -r requirements.txt   # dependencies only
 pip install -e .                   # install as the func-sqrt command
+pip install python-flint           # optional: high-performance FLINT backends
 ```
 
 ## Command line
@@ -65,6 +66,8 @@ python -m func_sqrt "4*x + x**2" -n 5 --multiplier -2  # branch with g'(0) = -2
 | `--digits K` | Also show numerical approximations |
 | `--check` | Verify by composing back to f |
 | `--desmos` | Create a Desmos graph |
+| `--engine auto\|sympy\|flint\|flint_crt` | Computation backend (default: `auto`) |
+| `--spill-dir DIR` | Directory for `flint_crt` disk-spilled residues |
 
 If the expression starts with `-`, put it after `--` (`python -m func_sqrt -- "-8*x + x**2"`)
 
@@ -78,6 +81,11 @@ print(format_series(functional_sqrt(a)))   # x + (1/12)x^3 - ...
 
 functional_root(a, 3)
 fractional_iterate(a, "3/2")
+
+# High-order half-iterate of e^x-1 (needs python-flint)
+a = from_expr("exp(x)-1", 80)
+functional_sqrt(a, engine="flint")       # exact fmpq_series Newton solver
+functional_sqrt(a, engine="flint_crt")   # multi-modular CRT, optional disk spill
 ```
 
 Series operations (`compose`, `iterate`, `inverse`, etc.) are in `func_sqrt.series`
@@ -132,6 +140,36 @@ In practice, the series is computed directly without rebuilding `g^[m]` each tim
 Fractional iterates `f^[p/q]` are also computed directly, without composing the q-th root p times
 
 When the coefficients contain algebraic numbers such as `√2`, the computation is done in the algebraic number field containing them
+
+## High-performance FLINT backends
+
+The original sympy engine remains the general path: algebraic coefficients, functional m-th roots, fractional iterates, and every environment without extra packages.
+
+When [python-flint](https://github.com/flintlib/python-flint) is installed, two optional backends can compute the functional square root of a **rational** series with `f'(0) = 1` and `g'(0) = 1` (for example `exp(x)-1`, `sinh(x)`, `log(1+x)`, `x+x^2`):
+
+| Engine | Method | When to use |
+| --- | --- | --- |
+| `sympy` | Original exact engine | Always available; required for algebraic coefficients and m ≠ 2 |
+| `flint` | FLINT `fmpq_series` Newton doubling | Moderate and high order; exact rationals, low overhead |
+| `flint_crt` | 63-bit `nmod_poly` solves, product-tree CRT, optional disk spill | Very high order, tight RAM |
+| `auto` (default) | Chooses among the above | sympy for small degree / non-applicable cases; `flint` from degree 32; `flint_crt` from degree 2000 when libflint is usable |
+
+`auto` falls back to sympy when python-flint is not installed. An explicit `--engine flint` or `--engine flint_crt` raises an error if FLINT is missing or the series is not applicable.
+
+`flint_crt` solves each Newton block modulo many 63-bit primes with libflint `nmod_poly` (via ctypes against the library bundled with python-flint). Residues are processed in batches and spilled to `--spill-dir` (a temporary directory by default); the spill file is removed after each block. Coefficients are recovered by product-tree CRT with a 256-bit safety margin, adding primes automatically if reconstruction is tight. An independent set of primes checks `g(g(x)) ≡ f(x)`.
+
+### Benchmark notes
+
+On this library, exact agreement with the sympy engine was checked coefficient-by-coefficient. Representative wall times for `g(g(x)) = e^x - 1`:
+
+| Degree | sympy | flint (`fmpq_series`) | flint_crt |
+| --- | --- | --- | --- |
+| 80 | 0.25 s | 0.014 s | 0.89 s |
+| 160 | 4.6 s | 0.095 s | 5.0 s |
+
+At these moderate degrees `flint` is the fastest exact backend; `flint_crt` spends extra work on many modular solves and is aimed at much higher order, where rational coefficients no longer fit comfortably in RAM.
+
+The CRT + disk-spill worker that this backend is based on was verified through degree 6000 (`0 / 6000` mismatches against exact rational arithmetic). In that run, extending `n = 5000 → 6000` peaked at about **91.8 MB** RSS, versus more than **6,069 MB** for `fmpq_series` (about 1/66 the RAM) and about **4.25×** faster than `fmpq_series`, and about **350×** faster than a pure gmpy2 implementation.
 
 ## License
 

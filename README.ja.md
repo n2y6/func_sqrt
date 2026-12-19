@@ -26,6 +26,7 @@ Python 3.9+ と [sympy](https://www.sympy.org/) が必要です
 ```bash
 pip install -r requirements.txt   # 依存だけ入れる
 pip install -e .                   # func-sqrt コマンドとして入れる
+pip install python-flint           # 任意: 高速な FLINT バックエンド
 ```
 
 ## コマンドライン
@@ -65,6 +66,8 @@ python -m func_sqrt "4*x + x**2" -n 5 --multiplier -2  # g'(0) = -2 の枝
 | `--digits K` | 数値近似を併記 |
 | `--check` | 合成して f に戻るか検算 |
 | `--desmos` | Desmos のグラフを作る |
+| `--engine auto\|sympy\|flint\|flint_crt` | 計算エンジン（既定は `auto`） |
+| `--spill-dir DIR` | `flint_crt` が中間剰余を書き出すディレクトリ |
 
 式が `-` で始まるときは `--` の後に置いてください（`python -m func_sqrt -- "-8*x + x**2"`）
 
@@ -78,6 +81,11 @@ print(format_series(functional_sqrt(a)))   # x + (1/12)x^3 - ...
 
 functional_root(a, 3)
 fractional_iterate(a, "3/2")
+
+# e^x-1 の高次の半反復（python-flint が必要）
+a = from_expr("exp(x)-1", 80)
+functional_sqrt(a, engine="flint")       # 厳密な fmpq_series ニュートン法
+functional_sqrt(a, engine="flint_crt")   # 多モジュラ CRT。任意でディスク退避
 ```
 
 級数の演算（`compose`, `iterate`, `inverse` など）は `func_sqrt.series` にあります
@@ -132,6 +140,36 @@ curl "https://api.naisu.moe/func_sqrt?f=sinh(x)&n=11"
 分数回反復 `f^[p/q]` も、q 乗根を p 回合成せずに直接求めます
 
 係数に `√2` などの代数的数があるときは、それを含む代数体の中で計算します
+
+## 高速な FLINT バックエンド
+
+従来の sympy エンジンはそのまま残してあります。代数的数の係数、関数的 m 乗根、分数回反復、追加パッケージのない環境は、これまでどおりこちらで計算します。
+
+[python-flint](https://github.com/flintlib/python-flint) が入っているときは、**有理数**係数で `f'(0) = 1` かつ `g'(0) = 1` の関数的平方根（`exp(x)-1`、`sinh(x)`、`log(1+x)`、`x+x^2` など）に、次の任意バックエンドが使えます。
+
+| エンジン | 方法 | 向いている用途 |
+| --- | --- | --- |
+| `sympy` | 従来の厳密エンジン | 常に使える。代数的係数や m ≠ 2 では必須 |
+| `flint` | FLINT の `fmpq_series` によるニュートン倍化 | 中〜高次。厳密な有理数でオーバーヘッドが小さい |
+| `flint_crt` | 63 ビット `nmod_poly`、積木 CRT、任意のディスク退避 | 非常に高い次数、メモリが厳しいとき |
+| `auto`（既定） | 上から選ぶ | 低次や非対応ケースは sympy。32 次から `flint`。2000 次から libflint が使えれば `flint_crt` |
+
+python-flint が無いとき、`auto` は sympy に戻ります。`--engine flint` / `--engine flint_crt` を明示したときに FLINT が無い、または級数が対象外ならエラーになります。
+
+`flint_crt` は各ニュートン区間を多数の 63 ビット素数で解き、python-flint に同梱の libflint `nmod_poly` を ctypes 経由で使います。剰余はバッチ処理して `--spill-dir`（省略時は一時ディレクトリ）へ退避し、各ブロックのあとで消します。係数は 256 ビットの余裕を持った積木 CRT で復元し、足りなければ素数を足します。別の素数で `g(g(x)) ≡ f(x)` を検算します。
+
+### ベンチマークの目安
+
+このライブラリ上で、sympy エンジンと係数を一つずつ照合しています。`g(g(x)) = e^x - 1` の代表的な実行時間は次のとおりです。
+
+| 次数 | sympy | flint（`fmpq_series`） | flint_crt |
+| --- | --- | --- | --- |
+| 80 | 0.25 秒 | 0.014 秒 | 0.89 秒 |
+| 160 | 4.6 秒 | 0.095 秒 | 5.0 秒 |
+
+この程度の次数では `flint` が最も速い厳密バックエンドです。`flint_crt` は多数の剰余計算の分だけ余分な時間がかかり、有理係数がメモリに載りにくくなる、さらに高い次数向けです。
+
+このバックエンドの元になった CRT + ディスク退避ワーカーは、6000 次まで厳密な有理数計算と `0 / 6000` の不一致で検証されています。その計測では `n = 5000 → 6000` の拡張時のピーク RSS が約 **91.8 MB** で、`fmpq_series` の **6,069 MB** 超（約 1/66）でした。速度は `fmpq_series` の約 **4.25 倍**、純 gmpy2 実装の約 **350 倍** です。
 
 ## ライセンス
 

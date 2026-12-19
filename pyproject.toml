@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "func-sqrt"
-version = "0.3.0"
+version = "0.4.0"
 description = "関数的平方根 g(g(x)) = f(x) のテイラー展開を sympy で厳密計算するツール"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -17,8 +17,15 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
 
+[project.optional-dependencies]
+flint = ["python-flint>=0.6"]
+dev = ["pytest>=7", "python-flint>=0.6"]
+
 [project.scripts]
 func-sqrt = "func_sqrt.cli:main"
 
 [tool.setuptools]
 packages = ["func_sqrt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

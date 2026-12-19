@@ -91,6 +91,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="value of g'(0) (default: principal m-th root of f'(0)), e.g. -1",
     )
     calc.add_argument("--var", default="x", help="variable name (default: x)")
+    calc.add_argument(
+        "--engine",
+        choices=("auto", "sympy", "flint", "flint_crt"),
+        default="auto",
+        help=(
+            "computation backend (default: auto). "
+            "flint / flint_crt need python-flint and apply to rational f with f'(0)=1; "
+            "auto falls back to sympy when FLINT is unavailable or the case is not applicable"
+        ),
+    )
+    calc.add_argument(
+        "--spill-dir",
+        default=None,
+        metavar="DIR",
+        help="directory for flint_crt disk-spilled CRT residues (default: a temporary directory)",
+    )
 
     out = p.add_argument_group("output")
     out.add_argument(
@@ -197,10 +213,14 @@ def run(args: argparse.Namespace, input_fn: Callable[[str], str] = input) -> int
         t = parse_number(args.iterate)
         if not t.is_Rational:
             raise ValueError(f"--iterate must be a rational number: {args.iterate}")
-        b = fractional_iterate(a, t, multiplier=multiplier)
+        b = fractional_iterate(
+            a, t, multiplier=multiplier, engine=args.engine, spill_dir=args.spill_dir
+        )
         meta = {"iterate": str(t)}
     else:
-        b = functional_root(a, args.order, multiplier=multiplier)
+        b = functional_root(
+            a, args.order, multiplier=multiplier, engine=args.engine, spill_dir=args.spill_dir
+        )
         meta = {"order": args.order}
 
     fmt = args.format
