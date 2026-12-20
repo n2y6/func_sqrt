@@ -102,8 +102,39 @@ python -m func_sqrt "4*x + x**2" -n 5 --multiplier -2  # g'(0) = -2 の枝
 | `--desmos` | Desmos のグラフを作る |
 | `--engine auto\|sympy\|flint\|flint_crt` | 計算エンジン（既定は `auto`） |
 | `--spill-dir DIR` | `flint_crt` が中間剰余を書き出すディレクトリ |
+| `--checkpoint PATH` | pickle チェックポイントの保存と再開（例: `checkpoint.pkl`） |
+| `--block-size B` | `B` 項ごとにチェックポイント（チェックポイント利用時の既定は 1000） |
+| `--chunk-dir DIR` | 完了した範囲を `.txt` チャンクに書き出す（`1..C`、`C+1..2C`、…） |
+| `--chunk-size C` | チャンク 1 個あたりの項数（既定は 1000） |
+| `-f none` | 級数を標準出力に出さない（状態は標準エラー）。高次向け |
 
 式が `-` で始まるときは `--` の後に置いてください（`python -m func_sqrt -- "-8*x + x**2"`）
+
+### 高次計算の再開
+
+数千項を求めるときは `--checkpoint checkpoint.pkl` を付けます。各ブロックのあと、同じディレクトリの一時ファイルへ書いてから `os.replace` するので、`Ctrl-C` やクラッシュでも直前まで完了した次数が残ります。同じコマンドを再実行するとファイルを読み、関数とパラメータが一致することを確かめて、保存済みの次数から続けます。チェックポイントがすでに `-n N` 以上なら、保存済みの先頭をすぐに返します。
+
+```bash
+python -m func_sqrt "exp(x)-1" -n 2000 --engine flint_crt \
+    --checkpoint checkpoint.pkl --block-size 1000 \
+    --chunk-dir chunks --chunk-size 1000 -f none
+# 中断したあと、同じコマンドで再開できる
+python -m func_sqrt "exp(x)-1" -n 4000 --engine flint_crt \
+    --checkpoint checkpoint.pkl --chunk-dir chunks -f none
+```
+
+`--chunk-dir` は係数を 1 行に 1 個書きます。すでに揃っているチャンクは再開時に飛ばします。`--checkpoint` を付けないときの CLI の動きはこれまでどおりです。
+
+Python:
+
+```python
+from func_sqrt import from_expr, functional_sqrt, load_checkpoint
+
+a = from_expr("exp(x)-1", 2000)
+g = functional_sqrt(a, engine="flint_crt", checkpoint="checkpoint.pkl",
+                    block_size=1000, chunk_dir="chunks", chunk_size=1000)
+print(load_checkpoint("checkpoint.pkl")["n"])
+```
 
 ## Python
 
@@ -120,6 +151,7 @@ fractional_iterate(a, "3/2")
 a = from_expr("exp(x)-1", 80)
 functional_sqrt(a, engine="flint")       # 厳密な fmpq_series ニュートン法
 functional_sqrt(a, engine="flint_crt")   # 多モジュラ CRT。任意でディスク退避
+functional_sqrt(a, engine="flint_crt", checkpoint="checkpoint.pkl")
 ```
 
 級数の演算（`compose`, `iterate`, `inverse` など）は `func_sqrt.series` にあります

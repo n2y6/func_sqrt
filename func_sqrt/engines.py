@@ -129,13 +129,29 @@ def resolve_engine(
     return "sympy"
 
 
-def compute_flint_sqrt(a: Sequence, engine: str, *, spill_dir: Optional[str] = None):
+def compute_flint_sqrt(
+    a: Sequence,
+    engine: str,
+    *,
+    spill_dir: Optional[str] = None,
+    initial: Optional[Sequence] = None,
+    block_size: Optional[int] = None,
+    on_block=None,
+):
     if engine == "flint":
         from .flint_series import functional_sqrt_flint
 
-        return functional_sqrt_flint(a)
+        return functional_sqrt_flint(
+            a, initial=initial, block_size=block_size, on_block=on_block
+        )
     if engine == "flint_crt":
         from .flint_crt import functional_sqrt_crt
 
-        return functional_sqrt_crt(a, spill_dir=spill_dir)
+        return functional_sqrt_crt(
+            a,
+            spill_dir=spill_dir,
+            initial=initial,
+            block_size=block_size,
+            on_block=on_block,
+        )
     raise FuncSqrtError("unknown_engine", f"not a FLINT engine: {engine!r}", engine=engine)

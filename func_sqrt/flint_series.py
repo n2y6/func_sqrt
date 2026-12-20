@@ -8,13 +8,15 @@ orders should use :mod:`func_sqrt.flint_crt` instead.
 
 from __future__ import annotations
 
-from typing import List, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 import sympy as sp
 
 from .flint_support import configure_flint, require_flint
 
 __all__ = ["functional_sqrt_flint", "extend_flint"]
+
+OnBlock = Optional[Callable[[List[sp.Expr], int], None]]
 
 
 def _as_fmpq_pair(c) -> Tuple[int, int]:
@@ -113,8 +115,25 @@ def extend_flint(f_coeffs, b, M, B):
     return list(b[: M + 1]) + u
 
 
-def functional_sqrt_flint(a: Sequence) -> List[sp.Expr]:
-    """Functional square root of a rational series with f(0)=0, f'(0)=1."""
+def _block_width(M: int, remaining: int, block_size: Optional[int]) -> int:
+    cap = M if block_size is None else min(M, int(block_size))
+    return min(cap, remaining)
+
+
+def functional_sqrt_flint(
+    a: Sequence,
+    *,
+    initial: Optional[Sequence] = None,
+    block_size: Optional[int] = None,
+    on_block: OnBlock = None,
+) -> List[sp.Expr]:
+    """Functional square root of a rational series with f(0)=0, f'(0)=1.
+
+    ``initial`` may supply already-known coefficients ``[b_0, ..., b_M]`` so the
+    Newton iteration continues from degree ``M``.  ``block_size`` caps each
+    extension (still at most the current degree).  ``on_block(g, M)`` is called
+    after every completed block.
+    """
     from flint import fmpq  # type: ignore
 
     require_flint()
@@ -126,16 +145,33 @@ def functional_sqrt_flint(a: Sequence) -> List[sp.Expr]:
         raise ValueError("f(0) is not 0")
     if a[1] != 1:
         raise ValueError("flint engine requires f'(0) = 1")
+    if block_size is not None and int(block_size) < 1:
+        raise ValueError("block_size must be at least 1")
     configure_flint(cap=max(N + 1, 16))
     if N == 0:
         return [sp.Integer(0)]
     f_coeffs = _to_fmpq_list(a)
-    b = [fmpq(0), fmpq(1)]
-    M = 1
+    if initial is None:
+        b = [fmpq(0), fmpq(1)]
+        M = 1
+    else:
+        init = [sp.Rational(c) for c in initial]
+        if len(init) < 2:
+            raise ValueError("initial coefficients must include degree 1")
+        if init[0] != 0 or init[1] != 1:
+            raise ValueError("flint engine requires g(0) = 0 and g'(0) = 1")
+        M = min(len(init) - 1, N)
+        b = _to_fmpq_list(init[: M + 1])
+        if M >= N:
+            out = _from_fmpq_list(b[: N + 1])
+            return [sp.Integer(0)] + out[1:]
     while M < N:
-        B = min(M, N - M)
+        B = _block_width(M, N - M, block_size)
         b = extend_flint(f_coeffs, b, M, B)
         M += B
+        if on_block is not None:
+            out = _from_fmpq_list(b[: M + 1])
+            on_block([sp.Integer(0)] + out[1:], M)
     out = _from_fmpq_list(b[: N + 1])
     if len(out) < N + 1:
         out.extend([sp.Integer(0)] * (N + 1 - len(out)))

@@ -102,8 +102,39 @@ python -m func_sqrt "4*x + x**2" -n 5 --multiplier -2  # branch with g'(0) = -2
 | `--desmos` | Create a Desmos graph |
 | `--engine auto\|sympy\|flint\|flint_crt` | Computation backend (default: `auto`) |
 | `--spill-dir DIR` | Directory for `flint_crt` disk-spilled residues |
+| `--checkpoint PATH` | Save/resume a pickle checkpoint (for example `checkpoint.pkl`) |
+| `--block-size B` | Checkpoint every `B` terms (default: 1000 when checkpointing) |
+| `--chunk-dir DIR` | Write completed ranges as `.txt` chunks (`1..C`, `C+1..2C`, …) |
+| `--chunk-size C` | Terms per chunk file (default: 1000) |
+| `-f none` | No series on stdout (status on stderr); useful for huge degrees |
 
 If the expression starts with `-`, put it after `--` (`python -m func_sqrt -- "-8*x + x**2"`)
+
+### Resumable high-order runs
+
+For thousands of terms, pass `--checkpoint checkpoint.pkl`. Each completed block is written atomically (temporary file in the same directory, then `os.replace`), so `Ctrl-C` or a crash keeps the last finished degree. Re-running the same command loads the file, checks that the function and parameters match, and continues from the saved degree. If the checkpoint is already at or past `-n N`, the saved prefix is returned immediately.
+
+```bash
+python -m func_sqrt "exp(x)-1" -n 2000 --engine flint_crt \
+    --checkpoint checkpoint.pkl --block-size 1000 \
+    --chunk-dir chunks --chunk-size 1000 -f none
+# interrupt, then run the same command again to resume
+python -m func_sqrt "exp(x)-1" -n 4000 --engine flint_crt \
+    --checkpoint checkpoint.pkl --chunk-dir chunks -f none
+```
+
+`--chunk-dir` writes one coefficient per line. Complete chunk files already on disk are skipped on resume. Without `--checkpoint`, CLI behaviour is unchanged.
+
+Python:
+
+```python
+from func_sqrt import from_expr, functional_sqrt, load_checkpoint
+
+a = from_expr("exp(x)-1", 2000)
+g = functional_sqrt(a, engine="flint_crt", checkpoint="checkpoint.pkl",
+                    block_size=1000, chunk_dir="chunks", chunk_size=1000)
+print(load_checkpoint("checkpoint.pkl")["n"])
+```
 
 ## Python
 
@@ -120,6 +151,7 @@ fractional_iterate(a, "3/2")
 a = from_expr("exp(x)-1", 80)
 functional_sqrt(a, engine="flint")       # exact fmpq_series Newton solver
 functional_sqrt(a, engine="flint_crt")   # multi-modular CRT, optional disk spill
+functional_sqrt(a, engine="flint_crt", checkpoint="checkpoint.pkl")
 ```
 
 Series operations (`compose`, `iterate`, `inverse`, etc.) are in `func_sqrt.series`
