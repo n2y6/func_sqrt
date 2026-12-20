@@ -446,6 +446,11 @@ def flint_crt_verify(f_coeffs: Sequence, g_coeffs: Sequence, N: int, n_verify_pr
     return True
 
 
+def _block_width(M: int, remaining: int, block_size: Optional[int]) -> int:
+    cap = M if block_size is None else min(M, int(block_size))
+    return min(cap, remaining)
+
+
 def functional_sqrt_crt(
     a: Sequence,
     *,
@@ -453,8 +458,16 @@ def functional_sqrt_crt(
     batch_size: int = 128,
     guard_bits: int = 256,
     log_fn: LogFn = None,
+    initial: Optional[Sequence] = None,
+    block_size: Optional[int] = None,
+    on_block: Optional[Callable[[List[sp.Expr], int], None]] = None,
 ) -> List[sp.Expr]:
-    """Functional square root via multi-modular CRT + disk spilling."""
+    """Functional square root via multi-modular CRT + disk spilling.
+
+    ``initial`` may supply already-known coefficients so the solver continues
+    from that degree.  ``block_size`` caps each Newton block.  ``on_block(g, M)``
+    is called after every completed block.
+    """
     require_libflint()
     a = [sp.Rational(c) for c in a]
     N = len(a) - 1
@@ -464,17 +477,30 @@ def functional_sqrt_crt(
         raise ValueError("f(0) is not 0")
     if a[1] != 1:
         raise ValueError("flint_crt engine requires f'(0) = 1")
+    if block_size is not None and int(block_size) < 1:
+        raise ValueError("block_size must be at least 1")
     if N == 0:
         return [sp.Integer(0)]
-    b: List[sp.Expr] = [sp.Integer(0), sp.Integer(1)]
-    M = 1
+    if initial is None:
+        b: List[sp.Expr] = [sp.Integer(0), sp.Integer(1)]
+        M = 1
+    else:
+        b = [sp.Rational(c) for c in initial]
+        if len(b) < 2:
+            raise ValueError("initial coefficients must include degree 1")
+        if b[0] != 0 or b[1] != 1:
+            raise ValueError("flint_crt engine requires g(0) = 0 and g'(0) = 1")
+        M = min(len(b) - 1, N)
+        b = b[: M + 1]
+        if M >= N:
+            return b[: N + 1]
     own_tmp = None
     if spill_dir is None:
         own_tmp = tempfile.TemporaryDirectory(prefix="func_sqrt_spill_")
         spill_dir = own_tmp.name
     try:
         while M < N:
-            B = min(M, N - M)
+            B = _block_width(M, N - M, block_size)
             new = extend_flint_crt(
                 a,
                 b,
@@ -487,6 +513,8 @@ def functional_sqrt_crt(
             )
             b.extend(new)
             M += B
+            if on_block is not None:
+                on_block(list(b), M)
         if len(b) < N + 1:
             b.extend([sp.Integer(0)] * (N + 1 - len(b)))
         return b[: N + 1]

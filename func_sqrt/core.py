@@ -124,6 +124,10 @@ def functional_root(
     multiplier=None,
     engine: str = "auto",
     spill_dir: Optional[str] = None,
+    checkpoint: Optional[str] = None,
+    block_size: Optional[int] = None,
+    chunk_dir: Optional[str] = None,
+    chunk_size: Optional[int] = None,
 ) -> Series:
     """f の関数的 m 乗根 g (g^[m] = f) のテイラー係数を返す。
 
@@ -144,6 +148,16 @@ def functional_root(
         のときに使える。python-flint が無いときは ``auto`` が sympy に戻る。
     spill_dir:
         ``flint_crt`` が中間剰余を書き出すディレクトリ。省略時は一時ディレクトリ。
+    checkpoint:
+        再開用チェックポイントのパス。既存なら読み込んで続きから計算し、
+        各ブロックのあと原子的に保存する。
+    block_size:
+        チェックポイントやチャンク出力のときのブロック幅。省略時は、
+        チェックポイント利用中なら 1000。
+    chunk_dir:
+        係数を固定長の ``.txt`` チャンクとして書き出すディレクトリ。
+    chunk_size:
+        チャンク 1 個あたりの項数 (``chunk_dir`` 指定時の既定は 1000)。
 
     Returns
     -------
@@ -183,8 +197,51 @@ def functional_root(
     chosen = resolve_engine(
         engine, a, m, b1, multiplier=multiplier, explicit=(engine not in (None, "auto"))
     )
-    if chosen in ("flint", "flint_crt"):
-        return compute_flint_sqrt(a, chosen, spill_dir=spill_dir)
+
+    def _oneshot(series: Sequence) -> Series:
+        return _functional_root_compute(
+            series, m, b1, chosen_engine=chosen, spill_dir=spill_dir
+        )
+
+    from .checkpoint import _wants_incremental, run_functional_root
+
+    if _wants_incremental(checkpoint, block_size, chunk_dir):
+        return run_functional_root(
+            a,
+            m,
+            b1,
+            multiplier=multiplier,
+            engine=engine,
+            spill_dir=spill_dir,
+            checkpoint=checkpoint,
+            block_size=block_size,
+            chunk_dir=chunk_dir,
+            chunk_size=chunk_size,
+            chosen_engine=chosen,
+            oneshot=_oneshot,
+        )
+    return _oneshot(a)
+
+
+def _functional_root_compute(
+    a: Sequence,
+    m: int,
+    b1,
+    *,
+    chosen_engine: str,
+    spill_dir: Optional[str] = None,
+) -> Series:
+    """Compute a functional root with no checkpointing (historical one-shot path)."""
+    from .engines import compute_flint_sqrt
+
+    a = to_series(a)
+    N = len(a) - 1
+    b: Series = [sp.Integer(0)] * (N + 1)
+    if N == 0:
+        return b
+    b[1] = b1
+    if chosen_engine in ("flint", "flint_crt"):
+        return compute_flint_sqrt(a, chosen_engine, spill_dir=spill_dir)
 
     fast = _fast_iterate(a, sp.Rational(1, m), b1)
     if fast is not None:
@@ -504,10 +561,28 @@ def unipotent_iterate(a: Series, t) -> Series:
 
 
 def functional_sqrt(
-    a: Sequence, *, multiplier=None, engine: str = "auto", spill_dir: Optional[str] = None
+    a: Sequence,
+    *,
+    multiplier=None,
+    engine: str = "auto",
+    spill_dir: Optional[str] = None,
+    checkpoint: Optional[str] = None,
+    block_size: Optional[int] = None,
+    chunk_dir: Optional[str] = None,
+    chunk_size: Optional[int] = None,
 ) -> Series:
     """関数的平方根 g∘g = f のテイラー係数 (``functional_root(a, 2)`` と同じ)。"""
-    return functional_root(a, 2, multiplier=multiplier, engine=engine, spill_dir=spill_dir)
+    return functional_root(
+        a,
+        2,
+        multiplier=multiplier,
+        engine=engine,
+        spill_dir=spill_dir,
+        checkpoint=checkpoint,
+        block_size=block_size,
+        chunk_dir=chunk_dir,
+        chunk_size=chunk_size,
+    )
 
 
 def fractional_iterate(
@@ -517,6 +592,10 @@ def fractional_iterate(
     multiplier=None,
     engine: str = "auto",
     spill_dir: Optional[str] = None,
+    checkpoint: Optional[str] = None,
+    block_size: Optional[int] = None,
+    chunk_dir: Optional[str] = None,
+    chunk_size: Optional[int] = None,
 ) -> Series:
     """分数回反復 f^[t] (t = p/q) のテイラー係数を返す。
 
@@ -525,6 +604,9 @@ def fractional_iterate(
 
     ``multiplier`` は q 乗根 g の g'(0) を指定する (:func:`functional_root` 参照)。
     ``engine`` と ``spill_dir`` は q 乗根の計算に渡される。
+    ``checkpoint`` / ``block_size`` / ``chunk_dir`` / ``chunk_size`` は
+    半反復 (t = 1/2) では関数的平方根の再開計算に渡り、それ以外の反復では
+    最終結果の保存と再開に使う。
     """
     t = sp.Rational(sp.nsimplify(t, rational=True))
     p, q = int(t.p), int(t.q)
@@ -549,9 +631,37 @@ def fractional_iterate(
             b1 = clean(r**p)
         # Half-iterates can use the FLINT square-root backends; other iterates
         # keep the original direct method.
+        incremental = dict(
+            checkpoint=checkpoint,
+            block_size=block_size,
+            chunk_dir=chunk_dir,
+            chunk_size=chunk_size,
+        )
         if q == 2 and p == 1:
             return functional_root(
-                a, 2, multiplier=multiplier, engine=engine, spill_dir=spill_dir
+                a, 2, multiplier=multiplier, engine=engine, spill_dir=spill_dir, **incremental
+            )
+
+        from .checkpoint import _wants_incremental, run_fractional_iterate
+
+        def _oneshot_iterate(series: Sequence) -> Series:
+            return fractional_iterate(
+                series, t, multiplier=multiplier, engine=engine, spill_dir=spill_dir
+            )
+
+        if _wants_incremental(checkpoint, block_size, chunk_dir):
+            return run_fractional_iterate(
+                a,
+                t,
+                multiplier=multiplier,
+                engine=engine,
+                spill_dir=spill_dir,
+                checkpoint=checkpoint,
+                block_size=block_size,
+                chunk_dir=chunk_dir,
+                chunk_size=chunk_size,
+                oneshot_iterate=_oneshot_iterate,
+                b1=b1,
             )
         fast = _fast_iterate(a, t, b1)
         if fast is not None:

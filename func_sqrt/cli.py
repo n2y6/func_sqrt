@@ -25,7 +25,7 @@ from .series import Series, from_derivatives, from_expr, parse_number
 
 DEFAULT_DEGREE = 10
 
-FORMATS = ("text", "series", "latex", "table", "json")
+FORMATS = ("text", "series", "latex", "table", "json", "none")
 
 
 def _parse_list(text: str) -> list[sp.Expr]:
@@ -107,13 +107,39 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="directory for flint_crt disk-spilled CRT residues (default: a temporary directory)",
     )
+    calc.add_argument(
+        "--checkpoint",
+        default=None,
+        metavar="PATH",
+        help="save/resume a pickle checkpoint (e.g. checkpoint.pkl); existing files are loaded and extended",
+    )
+    calc.add_argument(
+        "--block-size",
+        type=int,
+        default=None,
+        metavar="B",
+        help="save a checkpoint every B terms (default: 1000 when --checkpoint or --chunk-dir is used)",
+    )
+    calc.add_argument(
+        "--chunk-dir",
+        default=None,
+        metavar="DIR",
+        help="write completed coefficient ranges as .txt chunks into DIR",
+    )
+    calc.add_argument(
+        "--chunk-size",
+        type=int,
+        default=None,
+        metavar="C",
+        help="terms per chunk file (default: 1000; requires --chunk-dir)",
+    )
 
     out = p.add_argument_group("output")
     out.add_argument(
         "-f", "--format",
         choices=FORMATS,
         default="text",
-        help="output format (default: text = table + series)",
+        help="output format (default: text = table + series; none = no series on stdout)",
     )
     out.add_argument(
         "--digits",
@@ -209,22 +235,37 @@ def run(args: argparse.Namespace, input_fn: Callable[[str], str] = input) -> int
     a = read_input(args, input_fn)
     multiplier = None if args.multiplier is None else parse_number(args.multiplier)
 
+    incr = dict(
+        checkpoint=args.checkpoint,
+        block_size=args.block_size,
+        chunk_dir=args.chunk_dir,
+        chunk_size=args.chunk_size,
+    )
     if args.iterate is not None:
         t = parse_number(args.iterate)
         if not t.is_Rational:
             raise ValueError(f"--iterate must be a rational number: {args.iterate}")
         b = fractional_iterate(
-            a, t, multiplier=multiplier, engine=args.engine, spill_dir=args.spill_dir
+            a, t, multiplier=multiplier, engine=args.engine, spill_dir=args.spill_dir, **incr
         )
         meta = {"iterate": str(t)}
     else:
         b = functional_root(
-            a, args.order, multiplier=multiplier, engine=args.engine, spill_dir=args.spill_dir
+            a, args.order, multiplier=multiplier, engine=args.engine, spill_dir=args.spill_dir, **incr
         )
         meta = {"order": args.order}
 
     fmt = args.format
-    if fmt == "json":
+    if fmt == "none":
+        n = len(b) - 1
+        extra = []
+        if args.checkpoint:
+            extra.append(f"checkpoint={args.checkpoint}")
+        if args.chunk_dir:
+            extra.append(f"chunk_dir={args.chunk_dir}")
+        suffix = (" " + " ".join(extra)) if extra else ""
+        print(f"n={n}{suffix}", file=sys.stderr)
+    elif fmt == "json":
         meta["input_coefficients"] = [str(c) for c in a]
         print(format_json(b, **meta))
     elif fmt == "series":
